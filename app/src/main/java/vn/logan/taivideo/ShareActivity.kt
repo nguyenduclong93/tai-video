@@ -35,6 +35,12 @@ class ShareActivity : Activity() {
             Toast.makeText(this, "Không thấy link video trong nội dung chia sẻ", Toast.LENGTH_LONG).show()
             finish(); return
         }
+        if (Links.isInstagram(url)) {
+            // Instagram: không cần chọn chất lượng (reel tối đa 1080p), tải luôn ảnh/video của bài.
+            DownloadService.start(this, url, "bv*+ba/b", false)
+            Toast.makeText(this, "Đang tải bài Instagram…", Toast.LENGTH_SHORT).show()
+            finish(); return
+        }
         setFinishOnTouchOutside(true)
         box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -51,7 +57,7 @@ class ShareActivity : Activity() {
         Thread {
             val result = try {
                 Engine.init(this)
-                Result.success(YoutubeDL.getInstance().getInfo(url))
+                Result.success(Engine.use { YoutubeDL.getInstance().getInfo(url) })
             } catch (e: Exception) {
                 Result.failure(e)
             }

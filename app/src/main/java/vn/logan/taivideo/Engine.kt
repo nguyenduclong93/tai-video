@@ -3,10 +3,16 @@ package vn.logan.taivideo
 import android.content.Context
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /** Khởi động yt-dlp + ffmpeg (đóng gói sẵn trong app) và cập nhật yt-dlp khi cần. */
 object Engine {
     private var ready = false
+    // Không cho tải trong lúc đang thay yt-dlp (Seal 1.12.1 sửa lỗi hỏng yt-dlp do việc này).
+    private val lock = ReentrantReadWriteLock()
+    fun <T> use(block: () -> T): T = lock.read(block)
     private const val PREF = "engine"
     private const val DAY_MS = 24L * 60 * 60 * 1000
 
@@ -18,11 +24,11 @@ object Engine {
         ready = true
     }
 
-    /** Cập nhật yt-dlp từ bản phát hành chính thức (github.com/yt-dlp/yt-dlp). Trả về thông báo ngắn. */
+    /** Cập nhật yt-dlp từ bản nightly chính thức (github.com/yt-dlp/yt-dlp-nightly-builds), như mặc định của Seal: bản vá chặn mới ra ở đây trước. */
     @Synchronized
     fun update(ctx: Context): String {
         init(ctx)
-        val st = YoutubeDL.getInstance().updateYoutubeDL(ctx.applicationContext, YoutubeDL.UpdateChannel.STABLE)
+        val st = lock.write { YoutubeDL.getInstance().updateYoutubeDL(ctx.applicationContext, YoutubeDL.UpdateChannel.NIGHTLY) }
         prefs(ctx).edit().putLong("last_update", System.currentTimeMillis()).apply()
         val v = version(ctx)
         return if (st == YoutubeDL.UpdateStatus.DONE) "Đã cập nhật lên $v" else "Đang là bản mới nhất ($v)"

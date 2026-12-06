@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private val gold = Color.parseColor("#C9A86A")
     private lateinit var history: TextView
     private lateinit var versionText: TextView
+    private lateinit var appUpdate: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,7 +42,7 @@ class MainActivity : Activity() {
         }
         window.statusBarColor = Color.parseColor("#1E1B18")
         col.addView(text("Tải Video", 30f, ink).apply { typeface = Typeface.SERIF })
-        col.addView(text("Trong YouTube bấm Chia sẻ, chọn Tải Video. Hoặc dán link vào đây.", 15f, dim)
+        col.addView(text("Trong YouTube hoặc Instagram bấm Chia sẻ, chọn Tải Video. Hoặc dán link vào đây.", 15f, dim)
             .apply { setPadding(0, dp(8), 0, dp(24)) })
 
         val input = EditText(this).apply {
@@ -90,6 +91,14 @@ class MainActivity : Activity() {
             }
         })
 
+        appUpdate = Button(this).apply {
+            text = "Kiểm tra bản mới của app"
+            setOnClickListener { checkApp(userTap = true) }
+        }
+        col.addView(appUpdate)
+        col.addView(text("Bản app ${packageManager.getPackageInfo(packageName, 0).versionName}", 12f, dim)
+            .apply { setPadding(0, dp(4), 0, 0) })
+
         setContentView(ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#1E1B18"))
             addView(col)
@@ -98,11 +107,44 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        checkApp(userTap = false)
         val items = History.all(this)
         history.text = if (items.isEmpty()) "Chưa có lượt tải nào." else items.joinToString("\n")
         Thread {
             val v = Engine.version(this)
             runOnUiThread { versionText.text = "Trình tải: $v · lưu ở Download/${DownloadService.FOLDER}" }
+        }.start()
+    }
+
+    /** Kiểm tra kho GitHub; có bản mới thì nút chuyển sang "Cập nhật lên x.y", bấm là tải và mở trình cài. */
+    private fun checkApp(userTap: Boolean) {
+        Thread {
+            val l = AppUpdater.latest()
+            val cur = AppUpdater.currentCode(this)
+            runOnUiThread {
+                when {
+                    l == null -> if (userTap) AppUpdater.openPage(this) // kho riêng tư hoặc mất mạng: mở trang tải
+                    l.code > cur -> {
+                        appUpdate.text = "Cập nhật app lên ${l.name}"
+                        appUpdate.setTextColor(gold)
+                        appUpdate.setOnClickListener { installApp(l) }
+                        if (userTap) installApp(l)
+                    }
+                    userTap -> toast("Đang là bản mới nhất")
+                }
+            }
+        }.start()
+    }
+
+    private fun installApp(l: AppUpdater.Latest) {
+        appUpdate.isEnabled = false
+        Thread {
+            try {
+                AppUpdater.downloadAndInstall(this, l) { p -> runOnUiThread { appUpdate.text = "Đang tải bản mới $p%" } }
+                runOnUiThread { appUpdate.isEnabled = true; appUpdate.text = "Cập nhật app lên ${l.name}" }
+            } catch (e: Exception) {
+                runOnUiThread { appUpdate.isEnabled = true; appUpdate.text = "Tải bản mới lỗi, bấm để thử lại" }
+            }
         }.start()
     }
 

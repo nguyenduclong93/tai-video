@@ -88,18 +88,19 @@ class DownloadService : Service() {
         try {
             Engine.init(this)
             Engine.updateIfStale(this)
-            val file = try {
+            val files = try {
                 download(url, format, audioOnly)
             } catch (first: Exception) {
-                // YouTube hay đổi cách chặn: cập nhật yt-dlp rồi thử lại đúng một lần.
+                // Trang nguồn hay đổi cách chặn: cập nhật yt-dlp rồi thử lại đúng một lần.
                 updateProgress("Lỗi, đang cập nhật trình tải rồi thử lại…", -1)
                 try { Engine.update(this) } catch (_: Exception) { throw first }
                 download(url, format, audioOnly)
             }
-            val uri = saveToDownloads(file)
-            file.parentFile?.deleteRecursively()
-            notifyDone(file.name, uri, mimeOf(file))
-            History.add(this, "$stamp  ✓ ${file.name}")
+            val saved = files.map { saveToDownloads(it) to it }
+            files.firstOrNull()?.parentFile?.deleteRecursively()
+            val label = if (files.size == 1) files[0].name else "${files.size} tệp · ${files[0].name}"
+            notifyDone(label, saved.map { it.first }, saved.map { mimeOf(it.second) })
+            History.add(this, "$stamp  ✓ $label")
         } catch (e: Exception) {
             val reason = shortReason(e)
             notifyError(url, reason)
@@ -107,26 +108,48 @@ class DownloadService : Service() {
         }
     }
 
-    /** Tải về thư mục tạm riêng của app, trả về file mp4. */
-    private fun download(url: String, format: String, audioOnly: Boolean): File {
+    /** Tải về thư mục tạm riêng của app, trả về các tệp đã tải (Instagram có thể nhiều ảnh/video). */
+    private fun download(url: String, format: String, audioOnly: Boolean): List<File> {
+        val ig = Links.isInstagram(url)
         val dir = File(cacheDir, "job-${System.currentTimeMillis()}").apply { mkdirs() }
         val req = YoutubeDLRequest(url).apply {
             addOption("-f", format)
             if (!audioOnly) addOption("--merge-output-format", "mp4")
-            addOption("--no-playlist")
             addOption("--no-mtime")
             // Gắn link gốc ẩn vào thông tin của file (thẻ purl/comment), để sau này mở lại video gốc.
             addOption("--embed-metadata")
             addOption("--parse-metadata", "webpage_url:%(meta_comment)s")
             addOption("--parse-metadata", "webpage_url:%(meta_purl)s")
-            addOption("-o", File(dir, "%(title).80B [%(id)s].%(ext)s").absolutePath)
+            if (ig) {
+                // Bài Instagram có thể là ảnh, reel hoặc album: ảnh không có "định dạng video",
+                // nên lấy ảnh gốc qua thumbnail lớn nhất (cách yt-dlp trả về ảnh của bài).
+                addOption("--ignore-no-formats-error")
+                addOption("--write-thumbnail")
+                addOption("--convert-thumbnails", "jpg")
+                addOption("-o", File(dir, "IG %(channel,uploader|insta)s [%(id)s].%(ext)s").absolutePath)
+            } else {
+                addOption("--no-playlist")
+                addOption("-o", File(dir, "%(title).80B [%(id)s].%(ext)s").absolutePath)
+            }
         }
-        YoutubeDL.getInstance().execute(req, null) { progress, _, _ ->
-            updateProgress("Đang tải ${progress.toInt().coerceIn(0, 100)}%", progress.toInt())
+        Engine.use {
+            YoutubeDL.getInstance().execute(req, null) { progress, _, _ ->
+                updateProgress("Đang tải ${progress.toInt().coerceIn(0, 100)}%", progress.toInt())
+            }
         }
-        return dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }
-            ?.maxByOrNull { it.length() }
-            ?: throw IllegalStateException("Tải xong nhưng không thấy file")
+        val all = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+            ?: emptyList()
+        val out = if (ig) {
+            // Video đã có thì bỏ ảnh bìa của nó; ảnh nào không có video cùng tên chính là ảnh của bài.
+            val videoBases = all.filter { it.extension != "jpg" }.map { it.nameWithoutExtension }.toSet()
+            all.filter { it.extension != "jpg" || it.nameWithoutExtension !in videoBases }
+                .filter { it.extension in setOf("mp4", "jpg", "m4a", "webm") }
+                .sortedBy { it.name }
+        } else {
+            listOfNotNull(all.maxByOrNull { it.length() })
+        }
+        if (out.isEmpty()) throw IllegalStateException("Tải xong nhưng không thấy file")
+        return out
     }
 
     /** Chép vào Download/DaKhuc qua MediaStore (không cần xin quyền bộ nhớ). */
@@ -146,7 +169,7 @@ class DownloadService : Service() {
     }
 
     private fun mimeOf(f: File) = when (f.extension.lowercase()) {
-        "m4a" -> "audio/mp4"; "webm" -> "video/webm"; "opus" -> "audio/ogg"; "mp3" -> "audio/mpeg"; else -> "video/mp4"
+        "m4a" -> "audio/mp4"; "jpg", "jpeg" -> "image/jpeg"; "webm" -> "video/webm"; "opus" -> "audio/ogg"; "mp3" -> "audio/mpeg"; else -> "video/mp4"
     }
 
     private fun shortReason(e: Exception): String {
@@ -177,17 +200,19 @@ class DownloadService : Service() {
         nm.notify(FG_ID, progressNote(text, pct))
     }
 
-    private fun notifyDone(name: String, uri: Uri, mime: String) {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = mime
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    private fun notifyDone(name: String, uris: List<Uri>, mimes: List<String>) {
+        val mime = mimes.distinct().singleOrNull() ?: "*/*"
+        val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).apply {
+            type = mime; putExtra(Intent.EXTRA_STREAM, uris[0])
+        } else Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = mime; putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
         }
-        val chooser = Intent.createChooser(send, "Gửi video").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val chooser = Intent.createChooser(send, "Gửi").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val id = nextId.incrementAndGet()
         val sendPi = PendingIntent.getActivity(this, id, chooser,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uris[0], mimes[0])
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         val viewPi = PendingIntent.getActivity(this, id + 50000, view,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
