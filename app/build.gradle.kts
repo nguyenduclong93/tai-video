@@ -6,8 +6,8 @@ android {
     applicationId = "vn.logan.taivideo"
     minSdk = 29
     targetSdk = 35
-    versionCode = 4
-    versionName = "1.3"
+    versionCode = 5
+    versionName = "1.4"
     buildConfigField("String", "UPDATE_BASE", "\"" + (System.getenv("TV_UPDATE_BASE") ?: "https://raw.githubusercontent.com/nguyenduclong93/tai-video/main/apk/") + "\"")
     manifestPlaceholders["cleartext"] = if (System.getenv("TV_UPDATE_BASE") != null) "true" else "false"
     System.getenv("TV_VCODE")?.let { versionCode = it.toInt() }

@@ -20,6 +20,7 @@ import android.widget.Toast
 
 /** Màn hình duy nhất: dán link để tải, cập nhật trình tải, xem các lượt tải gần đây. */
 class MainActivity : Activity() {
+    companion object { const val EXTRA_INSTALL = "install" }
     private val ink = Color.parseColor("#F2EBDD")
     private val dim = Color.parseColor("#9C9384")
     private val gold = Color.parseColor("#C9A86A")
@@ -105,9 +106,14 @@ class MainActivity : Activity() {
         })
     }
 
+    override fun onNewIntent(i: android.content.Intent) { super.onNewIntent(i); setIntent(i) }
+
     override fun onResume() {
         super.onResume()
-        checkApp(userTap = false)
+        // Mở từ thông báo "Có bản mới": tải và cài luôn, không cần bấm thêm.
+        val fromNotice = intent?.getBooleanExtra(EXTRA_INSTALL, false) == true
+        intent?.removeExtra(EXTRA_INSTALL)
+        checkApp(userTap = fromNotice)
         val items = History.all(this)
         history.text = if (items.isEmpty()) "Chưa có lượt tải nào." else items.joinToString("\n")
         Thread {
