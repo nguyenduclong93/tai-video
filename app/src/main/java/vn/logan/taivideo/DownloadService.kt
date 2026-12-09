@@ -39,7 +39,8 @@ class DownloadService : Service() {
         const val FOLDER = "DaKhuc"
 
         // Ưu tiên H.264 + âm thanh m4a để máy nào cũng mở được; không có thì lấy bản tốt nhất ≤ độ phân giải đã chọn.
-        fun videoFormat(h: Int) = "bv*[height<=$h][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/b"
+        fun videoFormat(h: Int) = "bv*[height=$h][vcodec^=avc1]+ba[ext=m4a]/bv*[height=$h]+ba/" +
+            "bv*[height<=$h][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/b"
         const val AUDIO_FORMAT = "ba[ext=m4a]/ba"
 
         fun start(ctx: Context, url: String, format: String = videoFormat(1080), audioOnly: Boolean = false) {

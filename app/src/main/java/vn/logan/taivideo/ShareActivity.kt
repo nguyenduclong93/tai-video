@@ -112,17 +112,21 @@ class ShareActivity : Activity() {
         fun hasV(f: VideoFormat) = f.vcodec != null && f.vcodec != "none"
         fun hasA(f: VideoFormat) = f.acodec != null && f.acodec != "none"
         val audios = formats.filter { !hasV(it) && hasA(it) }
-        val audio = audios.filter { it.ext == "m4a" }.maxByOrNull { it.abr } ?: audios.maxByOrNull { it.abr }
+        // yt-dlp xếp danh sách định dạng từ kém nhất đến tốt nhất theo đúng thứ tự nó dùng để chọn,
+        // nên "bản tốt nhất khớp điều kiện" = phần tử CUỐI khớp điều kiện. Làm y như vậy để
+        // dung lượng ước tính đúng là của file sẽ tải (trước đây lấy bitrate cao nhất, dính các
+        // bản HLS/Premium mà yt-dlp không chọn, nên ước tính gấp 3-5 lần).
+        val audio = audios.lastOrNull { it.ext == "m4a" } ?: audios.lastOrNull()
         val audioSize = audio?.let { sizeOf(it) } ?: -1
         val videos = formats.filter { hasV(it) && it.height > 0 }
         val heights = videos.map { it.height }.filter { it in 360..2160 }.distinct().sortedDescending()
         val out = mutableListOf<Choice>()
         for (h in heights) {
+            // Giống bộ chọn DownloadService.videoFormat(h): đúng độ phân giải h, ưu tiên H.264, rồi ghép tiếng m4a.
             val atH = videos.filter { it.height == h }
-            val pick = atH.filter { it.vcodec!!.startsWith("avc1") }.maxByOrNull { it.tbr }
-                ?: atH.maxByOrNull { it.tbr }!!
+            val pick = atH.lastOrNull { it.vcodec!!.startsWith("avc1") } ?: atH.last()
             val vs = sizeOf(pick)
-            val total = if (vs < 0) -1 else if (hasA(pick) || audioSize < 0) vs else vs + audioSize
+            val total = if (vs < 0) -1 else if (audioSize < 0) vs else vs + audioSize
             out += Choice("${h}p", total, DownloadService.videoFormat(h), false)
         }
         if (audio != null) out += Choice("Chỉ âm thanh", audioSize, DownloadService.AUDIO_FORMAT, true)

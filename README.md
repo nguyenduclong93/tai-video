@@ -7,4 +7,5 @@
 - v1.2 (2026-12-06): bảng chọn độ phân giải + dung lượng ước tính (ShareActivity), "Chỉ âm thanh" (m4a). Link gốc ẩn trong file: thẻ `comment` và `purl` = webpage_url (đọc: `ffprobe -v error -show_entries format_tags=comment -of csv=p=0 FILE`). Tên file: "Tiêu đề [ID].mp4" → https://youtu.be/ID.
 - v1.3 (2026-12-06): tự cập nhật app (đọc apk/version.json trên kho, tải APK, mở trình cài; cần kho công khai), lịch nền WorkManager cập nhật yt-dlp nightly mỗi ngày + khoá không cho tải khi đang cập nhật (như Seal 1.12.1), Instagram ảnh/reel/album qua Chia sẻ (yt-dlp --ignore-no-formats-error --write-thumbnail; ảnh = thumbnail lớn nhất).
 - v1.4: lịch nền còn báo thông báo khi có bản app mới (bấm là tải + cài).
+- v1.5: ước tính dung lượng theo đúng bản yt-dlp sẽ chọn (phần tử cuối khớp điều kiện trong danh sách đã xếp), bộ chọn ưu tiên đúng độ phân giải trước codec.
 - Phát hành bản mới: tăng versionCode, build, chép APK vào apk/, sửa apk/version.json, đẩy lên main.
