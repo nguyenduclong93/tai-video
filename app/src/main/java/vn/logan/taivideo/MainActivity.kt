@@ -20,11 +20,17 @@ import android.widget.Toast
 
 /** Màn hình duy nhất: dán link để tải, cập nhật trình tải, xem các lượt tải gần đây. */
 class MainActivity : Activity() {
-    companion object { const val EXTRA_INSTALL = "install" }
+    companion object { const val EXTRA_INSTALL = "install"; const val EXTRA_JOB = "job" }
     private val ink = Color.parseColor("#F2EBDD")
     private val dim = Color.parseColor("#9C9384")
     private val gold = Color.parseColor("#C9A86A")
-    private lateinit var history: TextView
+    private lateinit var history: LinearLayout
+    private lateinit var notifBanner: TextView
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var lastRender = ""
+    private val ticker = object : Runnable {
+        override fun run() { renderJobs(); handler.postDelayed(this, 1000) }
+    }
     private lateinit var versionText: TextView
     private lateinit var appUpdate: Button
 
@@ -43,6 +49,12 @@ class MainActivity : Activity() {
         }
         window.statusBarColor = Color.parseColor("#1E1B18")
         col.addView(text("Tải Video", 30f, ink).apply { typeface = Typeface.SERIF })
+        // Thông báo bị tắt thì không thấy tiến độ/lỗi (lý do 12/12 không có thông báo nào): báo rõ + nút bật.
+        notifBanner = text("Thông báo đang tắt nên không thấy tiến độ hay lỗi khi tải. Bấm vào đây để bật.", 14f, Color.parseColor("#1E1B18")).apply {
+            setBackgroundColor(gold); setPadding(dp(14), dp(10), dp(14), dp(10)); visibility = android.view.View.GONE
+            setOnClickListener { enableNotifications() }
+        }
+        col.addView(notifBanner, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
         col.addView(text("Trong YouTube hoặc Instagram bấm Chia sẻ, chọn Tải Video. Hoặc dán link vào đây.", 15f, dim)
             .apply { setPadding(0, dp(8), 0, dp(24)) })
 
@@ -74,7 +86,7 @@ class MainActivity : Activity() {
         col.addView(row)
 
         col.addView(text("Gần đây", 13f, gold).apply { setPadding(0, dp(32), 0, dp(8)) })
-        history = text("", 14f, ink).apply { setLineSpacing(0f, 1.3f) }
+        history = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(history)
 
         versionText = text("", 12f, dim).apply { setPadding(0, dp(40), 0, dp(4)) }
@@ -114,12 +126,108 @@ class MainActivity : Activity() {
         val fromNotice = intent?.getBooleanExtra(EXTRA_INSTALL, false) == true
         intent?.removeExtra(EXTRA_INSTALL)
         checkApp(userTap = fromNotice)
-        val items = History.all(this)
-        history.text = if (items.isEmpty()) "Chưa có lượt tải nào." else items.joinToString("\n")
+        notifBanner.visibility = if (getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+            android.view.View.GONE else android.view.View.VISIBLE
+        Jobs.markStale(this, DownloadService.live.toSet())
+        lastRender = ""
+        handler.post(ticker)
+        // Mở từ thông báo lỗi: hiện luôn chi tiết lỗi của lượt đó.
+        intent?.getIntExtra(EXTRA_JOB, 0)?.takeIf { it != 0 }?.let { id ->
+            intent?.removeExtra(EXTRA_JOB); Jobs.get(this, id)?.let { showJob(it) }
+        }
         Thread {
             val v = Engine.version(this)
             runOnUiThread { versionText.text = "Trình tải: $v · lưu ở Download/${DownloadService.FOLDER}" }
         }.start()
+    }
+
+    override fun onPause() { super.onPause(); handler.removeCallbacks(ticker) }
+
+    private fun enableNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        } else {
+            // Đã từ chối hẳn hoặc tắt trong Cài đặt: mở thẳng trang thông báo của app.
+            startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        notifBanner.visibility = if (getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+            android.view.View.GONE else android.view.View.VISIBLE
+    }
+
+    private val timeFmt = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault())
+
+    /** Danh sách lượt tải: đang tải có % + nút Huỷ; lỗi có lý do, bấm để xem nhật ký và Thử lại. */
+    private fun renderJobs() {
+        val jobs = Jobs.all(this)
+        val legacy = History.all(this)
+        val key = jobs.joinToString { "${it.id}${it.status}${it.pct}${it.detail}${it.title}" } + legacy.size
+        if (key == lastRender) return
+        lastRender = key
+        history.removeAllViews()
+        if (jobs.isEmpty() && legacy.isEmpty()) { history.addView(text("Chưa có lượt tải nào.", 14f, dim)); return }
+        for (j in jobs) {
+            val name = j.file.ifBlank { j.title.ifBlank { j.url } }
+            val (mark, color) = when (j.status) {
+                Jobs.RUNNING -> "↓" to gold; Jobs.DONE -> "✓" to ink; Jobs.CANCELED -> "–" to dim
+                else -> "✗" to Color.parseColor("#E07A5F")
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, dp(6))
+                isClickable = true; setBackgroundResource(android.R.drawable.list_selector_background)
+                setOnClickListener { showJob(j) }
+            }
+            row.addView(text("${timeFmt.format(java.util.Date(j.time))}  $mark $name", 14f, ink).apply { setLineSpacing(0f, 1.2f) })
+            val sub = when (j.status) {
+                Jobs.RUNNING -> j.detail
+                Jobs.FAILED -> j.reason.ifBlank { "Không rõ lỗi" } + "  · bấm để xem, thử lại"
+                Jobs.CANCELED -> "Đã huỷ · bấm để tải lại"
+                else -> ""
+            }
+            if (sub.isNotBlank()) row.addView(text(sub, 13f, color).apply { setPadding(dp(16), dp(2), 0, 0) })
+            if (j.status == Jobs.RUNNING) row.addView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                isIndeterminate = j.pct !in 0..100; max = 100; progress = j.pct.coerceAtLeast(0)
+                progressTintList = android.content.res.ColorStateList.valueOf(gold)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { leftMargin = dp(16) })
+            history.addView(row)
+        }
+        // Lượt tải của bản cũ (chỉ là dòng chữ), giữ lại để không mất lịch sử.
+        if (legacy.isNotEmpty()) history.addView(text(legacy.joinToString("\n"), 14f, dim).apply {
+            setLineSpacing(0f, 1.3f); setPadding(0, dp(8), 0, 0)
+        })
+    }
+
+    private fun showJob(j: Jobs.Job) {
+        val b = android.app.AlertDialog.Builder(this)
+            .setTitle(j.title.ifBlank { j.file.ifBlank { "Lượt tải" } })
+        when (j.status) {
+            Jobs.RUNNING -> b.setMessage("${j.detail}\n\n${j.url}")
+                .setPositiveButton("Huỷ lượt tải") { _, _ -> DownloadService.cancel(this, j.id) }
+                .setNegativeButton("Đóng", null)
+            Jobs.DONE -> b.setMessage("${j.file}\nĐã lưu ở Download/${DownloadService.FOLDER}\n\n${j.url}")
+                .setPositiveButton("Tải lại") { _, _ -> DownloadService.retry(this, j.id) }
+                .setNegativeButton("Đóng", null)
+            else -> {
+                val scroll = ScrollView(this)
+                scroll.addView(text("Lý do: ${j.reason.ifBlank { if (j.status == Jobs.CANCELED) "Đã huỷ" else "Không rõ" }}\n\n${j.url}\n\nNhật ký:\n${j.log.takeLast(4000)}", 12f, ink)
+                    .apply { setPadding(dp(24), dp(8), dp(24), dp(8)); setTextIsSelectable(true) })
+                b.setView(scroll)
+                    .setPositiveButton("Thử lại") { _, _ -> DownloadService.retry(this, j.id); toast("Đang thử lại…") }
+                    .setNeutralButton("Chép lỗi") { _, _ ->
+                        getSystemService(ClipboardManager::class.java).setPrimaryClip(
+                            android.content.ClipData.newPlainText("Lỗi Tải Video", "${j.reason}\n${j.url}\n\n${j.log}"))
+                        toast("Đã chép, dán gửi Claude")
+                    }
+                    .setNegativeButton("Đóng", null)
+            }
+        }
+        b.show()
     }
 
     /** Kiểm tra kho GitHub; có bản mới thì nút chuyển sang "Cập nhật lên x.y", bấm là tải và mở trình cài. */

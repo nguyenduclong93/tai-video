@@ -41,6 +41,19 @@ object Engine {
         }
     }
 
+    /** Có cập nhật trong 10 phút qua thì khỏi cập nhật lại khi thử lại. */
+    fun updatedRecently(ctx: Context) = System.currentTimeMillis() - prefs(ctx).getLong("last_update", 0) < 10 * 60 * 1000
+
+    /**
+     * Bộ chạy JavaScript QuickJS có sẵn trong lõi (libqjs.so). Từ cuối 2025 YouTube bắt giải thử thách JS,
+     * thiếu nó yt-dlp chỉ lấy được một phần định dạng và hay dính lỗi 403 lúc tải (yt-dlp wiki EJS).
+     * YTDLnis cũng dùng đúng bản QuickJS này.
+     */
+    fun addJsRuntime(ctx: Context, req: com.yausername.youtubedl_android.YoutubeDLRequest) {
+        val qjs = java.io.File(ctx.applicationInfo.nativeLibraryDir, "libqjs.so")
+        if (qjs.exists()) req.addOption("--js-runtimes", "quickjs:" + qjs.absolutePath)
+    }
+
     fun version(ctx: Context): String = try {
         init(ctx); YoutubeDL.getInstance().versionName(ctx.applicationContext) ?: "bản có sẵn"
     } catch (_: Exception) { "bản có sẵn" }

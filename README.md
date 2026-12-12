@@ -9,3 +9,4 @@
 - v1.4: lịch nền còn báo thông báo khi có bản app mới (bấm là tải + cài).
 - v1.5: ước tính dung lượng theo đúng bản yt-dlp sẽ chọn (phần tử cuối khớp điều kiện trong danh sách đã xếp), bộ chọn ưu tiên đúng độ phân giải trước codec.
 - Phát hành bản mới: tăng versionCode, build, chép APK vào apk/, sửa apk/version.json, đẩy lên main.
+- v1.6 (2026-12-12): sửa lỗi tải YouTube 403 (bật QuickJS có sẵn trong lõi cho yt-dlp giải thử thách JS: `--js-runtimes quickjs:<nativeLibDir>/libqjs.so`), thử lại 3 lần (thường → cập nhật yt-dlp → ép IPv4), lý do lỗi đọc dòng ERROR cuối (trước đây stderr trống ra "()"), nhật ký từng lượt. Danh sách lượt tải mới (Jobs.kt): đang tải có % + tốc độ, lỗi bấm để xem nhật ký/Thử lại/Chép lỗi. Thông báo: tiến độ + Huỷ, xong + Mở/Gửi, lỗi (kênh ưu tiên cao) + Thử lại/Xem lỗi; băng vàng khi thông báo của app bị tắt.

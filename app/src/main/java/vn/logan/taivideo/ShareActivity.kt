@@ -25,6 +25,7 @@ class ShareActivity : Activity() {
     private val dim = Color.parseColor("#9C9384")
     private val gold = Color.parseColor("#C9A86A")
     private lateinit var box: LinearLayout
+    private var videoTitle = ""
 
     data class Choice(val label: String, val size: Long, val format: String, val audioOnly: Boolean)
 
@@ -34,6 +35,9 @@ class ShareActivity : Activity() {
         if (url == null) {
             Toast.makeText(this, "Không thấy link video trong nội dung chia sẻ", Toast.LENGTH_LONG).show()
             finish(); return
+        }
+        if (!getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) {
+            Toast.makeText(this, "Thông báo của Tải Video đang tắt: mở app để bật, không thì sẽ không thấy tiến độ", Toast.LENGTH_LONG).show()
         }
         if (Links.isInstagram(url)) {
             // Instagram: không cần chọn chất lượng (reel tối đa 1080p), tải luôn ảnh/video của bài.
@@ -57,7 +61,10 @@ class ShareActivity : Activity() {
         Thread {
             val result = try {
                 Engine.init(this)
-                Result.success(Engine.use { YoutubeDL.getInstance().getInfo(url) })
+                val req = com.yausername.youtubedl_android.YoutubeDLRequest(url).apply {
+                    addOption("--no-playlist"); Engine.addJsRuntime(this@ShareActivity, this)
+                }
+                Result.success(Engine.use { YoutubeDL.getInstance().getInfo(req) })
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -66,6 +73,7 @@ class ShareActivity : Activity() {
                 box.findViewWithTag<ProgressBar>("spin")?.let { box.removeView(it) }
                 result.onSuccess { info ->
                     status.text = info.title ?: url
+                    videoTitle = info.title ?: ""
                     showChoices(url, choicesFor(info))
                 }.onFailure {
                     // Không đọc được (thường do yt-dlp cũ): vẫn cho tải 1080p, service sẽ tự cập nhật rồi thử lại.
@@ -87,7 +95,7 @@ class ShareActivity : Activity() {
                 isClickable = true
                 setBackgroundResource(android.R.drawable.list_selector_background)
                 setOnClickListener {
-                    DownloadService.start(this@ShareActivity, url, c.format, c.audioOnly)
+                    DownloadService.start(this@ShareActivity, url, c.format, c.audioOnly, videoTitle)
                     Toast.makeText(this@ShareActivity, "Đang tải ${c.label}…", Toast.LENGTH_SHORT).show()
                     finish()
                 }
