@@ -33,6 +33,7 @@ class DownloadService : Service() {
         private const val EXTRA_FORMAT = "format"
         private const val EXTRA_AUDIO = "audio"
         private const val EXTRA_TITLE = "title"
+        private const val EXTRA_EST = "est"
         private const val EXTRA_JOB = "job"
         const val ACTION_CANCEL = "vn.logan.taivideo.CANCEL"
         const val ACTION_RETRY = "vn.logan.taivideo.RETRY"
@@ -49,10 +50,10 @@ class DownloadService : Service() {
             "bv*[height<=$h][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/b"
         const val AUDIO_FORMAT = "ba[ext=m4a]/ba"
 
-        fun start(ctx: Context, url: String, format: String = videoFormat(1080), audioOnly: Boolean = false, title: String = "") {
+        fun start(ctx: Context, url: String, format: String = videoFormat(1080), audioOnly: Boolean = false, title: String = "", est: Long = -1) {
             val i = Intent(ctx, DownloadService::class.java)
                 .putExtra(EXTRA_URL, url).putExtra(EXTRA_FORMAT, format).putExtra(EXTRA_AUDIO, audioOnly)
-                .putExtra(EXTRA_TITLE, title)
+                .putExtra(EXTRA_TITLE, title).putExtra(EXTRA_EST, est)
             ctx.startForegroundService(i)
         }
 
@@ -92,11 +93,12 @@ class DownloadService : Service() {
             ACTION_RETRY -> {
                 val old = Jobs.get(this, intent.getIntExtra(EXTRA_JOB, 0))
                 if (old != null) nm.cancel(old.id)
-                old?.let { Jobs.Job(newId(), System.currentTimeMillis(), it.url, it.title, it.format, it.audioOnly) }
+                old?.let { Jobs.Job(newId(), System.currentTimeMillis(), it.url, it.title, it.format, it.audioOnly, est = it.est) }
             }
             else -> intent?.getStringExtra(EXTRA_URL)?.let {
                 Jobs.Job(newId(), System.currentTimeMillis(), it, intent.getStringExtra(EXTRA_TITLE) ?: "",
-                    intent.getStringExtra(EXTRA_FORMAT) ?: videoFormat(1080), intent.getBooleanExtra(EXTRA_AUDIO, false))
+                    intent.getStringExtra(EXTRA_FORMAT) ?: videoFormat(1080), intent.getBooleanExtra(EXTRA_AUDIO, false),
+                    est = intent.getLongExtra(EXTRA_EST, -1))
             }
         }
         if (job == null) {
@@ -154,6 +156,10 @@ class DownloadService : Service() {
                 }
             }
             if (files == null) throw last ?: IllegalStateException("Không rõ lỗi")
+            // Ghi dung lượng thật cạnh số đã ước tính, để soát độ chính xác của bảng chọn trên máy thật.
+            val real = files.sumOf { it.length() }
+            job.size = real
+            logLine("Dung lượng: thật ${Sizes.human(real)} ($real B) · ước tính ${if (job.est > 0) "${Sizes.human(job.est)} (${job.est} B)" else "không có"}")
             val saved = files.map { saveToDownloads(it) to it }
             files.firstOrNull()?.parentFile?.deleteRecursively()
             val label = if (files.size == 1) files[0].name else "${files.size} tệp · ${files[0].name}"

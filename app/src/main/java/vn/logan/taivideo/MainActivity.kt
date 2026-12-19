@@ -188,7 +188,7 @@ class MainActivity : Activity() {
                 Jobs.RUNNING -> j.detail
                 Jobs.FAILED -> j.reason.ifBlank { "Không rõ lỗi" } + "  · bấm để xem, thử lại"
                 Jobs.CANCELED -> "Đã huỷ · bấm để tải lại"
-                else -> ""
+                else -> sizeLine(j)
             }
             if (sub.isNotBlank()) row.addView(text(sub, 13f, color).apply { setPadding(dp(16), dp(2), 0, 0) })
             if (j.status == Jobs.RUNNING) row.addView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -203,6 +203,10 @@ class MainActivity : Activity() {
         })
     }
 
+    /** "52 MB · ước tính 50 MB": để so số trong bảng chọn với file thật. */
+    private fun sizeLine(j: Jobs.Job) = if (j.size <= 0) "" else
+        Sizes.human(j.size) + (if (j.est > 0) " · ước tính " + Sizes.human(j.est) else "")
+
     private fun showJob(j: Jobs.Job) {
         val b = android.app.AlertDialog.Builder(this)
             .setTitle(j.title.ifBlank { j.file.ifBlank { "Lượt tải" } })
@@ -210,7 +214,7 @@ class MainActivity : Activity() {
             Jobs.RUNNING -> b.setMessage("${j.detail}\n\n${j.url}")
                 .setPositiveButton("Huỷ lượt tải") { _, _ -> DownloadService.cancel(this, j.id) }
                 .setNegativeButton("Đóng", null)
-            Jobs.DONE -> b.setMessage("${j.file}\nĐã lưu ở Download/${DownloadService.FOLDER}\n\n${j.url}")
+            Jobs.DONE -> b.setMessage("${j.file}\nĐã lưu ở Download/${DownloadService.FOLDER}" + sizeLine(j).let { if (it.isBlank()) "" else "\n$it" } + "\n\n${j.url}")
                 .setPositiveButton("Tải lại") { _, _ -> DownloadService.retry(this, j.id) }
                 .setNegativeButton("Đóng", null)
             else -> {

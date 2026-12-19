@@ -18,14 +18,17 @@ object Jobs {
         val format: String, val audioOnly: Boolean,
         var status: String = RUNNING, var pct: Int = -1, var detail: String = "",
         var reason: String = "", var log: String = "", var file: String = "",
+        val est: Long = -1, var size: Long = -1,
     ) {
         fun toJson() = JSONObject().put("id", id).put("time", time).put("url", url).put("title", title)
             .put("format", format).put("audio", audioOnly).put("status", status).put("pct", pct)
             .put("detail", detail).put("reason", reason).put("log", log).put("file", file)
+            .put("est", est).put("size", size)
         companion object {
             fun of(j: JSONObject) = Job(j.getInt("id"), j.getLong("time"), j.getString("url"), j.optString("title"),
                 j.optString("format"), j.optBoolean("audio"), j.optString("status", FAILED), j.optInt("pct", -1),
-                j.optString("detail"), j.optString("reason"), j.optString("log"), j.optString("file"))
+                j.optString("detail"), j.optString("reason"), j.optString("log"), j.optString("file"),
+                j.optLong("est", -1), j.optLong("size", -1))
         }
     }
 

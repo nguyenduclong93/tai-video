@@ -13,8 +13,8 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.mapper.VideoFormat
-import com.yausername.youtubedl_android.mapper.VideoInfo
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONObject
 
 /**
  * Nhận link (từ nút Chia sẻ hoặc ô dán), đọc danh sách chất lượng của video,
@@ -27,7 +27,7 @@ class ShareActivity : Activity() {
     private lateinit var box: LinearLayout
     private var videoTitle = ""
 
-    data class Choice(val label: String, val size: Long, val format: String, val audioOnly: Boolean)
+    data class Choice(val label: String, var size: Long, val format: String, val audioOnly: Boolean)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,20 +61,23 @@ class ShareActivity : Activity() {
         Thread {
             val result = try {
                 Engine.init(this)
-                val req = com.yausername.youtubedl_android.YoutubeDLRequest(url).apply {
-                    addOption("--no-playlist"); Engine.addJsRuntime(this@ShareActivity, this)
+                val req = YoutubeDLRequest(url).apply {
+                    addOption("--no-playlist"); addOption("-J"); Engine.addJsRuntime(this@ShareActivity, this)
                 }
-                Result.success(Engine.use { YoutubeDL.getInstance().getInfo(req) })
+                val raw = Engine.use { YoutubeDL.getInstance().execute(req).out }
+                Result.success(raw to JSONObject(raw))
             } catch (e: Exception) {
                 Result.failure(e)
             }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 box.findViewWithTag<ProgressBar>("spin")?.let { box.removeView(it) }
-                result.onSuccess { info ->
-                    status.text = info.title ?: url
-                    videoTitle = info.title ?: ""
-                    showChoices(url, choicesFor(info))
+                result.onSuccess { (raw, info) ->
+                    videoTitle = info.optString("title")
+                    status.text = videoTitle.ifBlank { url }
+                    val choices = choicesFor(info)
+                    showChoices(url, choices)
+                    exactSizes(raw, info, choices)
                 }.onFailure {
                     // Không đọc được (thường do yt-dlp cũ): vẫn cho tải 1080p, service sẽ tự cập nhật rồi thử lại.
                     status.text = "Chưa đọc được danh sách chất lượng. Vẫn có thể tải bản 1080p."
@@ -84,9 +87,39 @@ class ShareActivity : Activity() {
         }.start()
     }
 
+    /**
+     * Bước 2: hỏi yt-dlp (chạy trên JSON vừa đọc, không lên mạng lại) xem mỗi dòng sẽ tải đúng luồng nào,
+     * rồi thay số ước tính nhanh bằng dung lượng của chính các luồng đó (xem Sizes).
+     */
+    private fun exactSizes(raw: String, info: JSONObject, choices: List<Choice>) {
+        if (choices.isEmpty()) return
+        Thread {
+            val got = try {
+                val f = java.io.File(cacheDir, "info-${System.currentTimeMillis()}.json").apply { writeText(raw) }
+                val req = YoutubeDLRequest(emptyList()).apply {
+                    addOption("--load-info-json", f.absolutePath)
+                    addOption("-f", choices.joinToString(",") { it.format })
+                    addOption("-J")
+                }
+                val out = try { Engine.use { YoutubeDL.getInstance().execute(req).out } } finally { f.delete() }
+                Sizes.picked(JSONObject(out), Sizes.formats(info), Sizes.duration(info))
+            } catch (_: Exception) { emptyList() }
+            if (got.size != choices.size) return@Thread // không chắc thứ tự thì giữ số ước tính nhanh
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                got.forEachIndexed { i, (size, _) ->
+                    if (size > 0) {
+                        choices[i].size = size
+                        box.findViewWithTag<TextView>("size$i")?.text = "~" + Sizes.human(size)
+                    }
+                }
+            }
+        }.start()
+    }
+
     private fun showChoices(url: String, choices: List<Choice>) {
-        for (c in choices) {
-            val size = if (c.size > 0) "~" + human(c.size) else ""
+        for ((i, c) in choices.withIndex()) {
+            val size = if (c.size > 0) "~" + Sizes.human(c.size) else ""
             val hint = if (c.label == "1080p") "  · nên chọn để chép bài" else ""
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -95,55 +128,27 @@ class ShareActivity : Activity() {
                 isClickable = true
                 setBackgroundResource(android.R.drawable.list_selector_background)
                 setOnClickListener {
-                    DownloadService.start(this@ShareActivity, url, c.format, c.audioOnly, videoTitle)
+                    DownloadService.start(this@ShareActivity, url, c.format, c.audioOnly, videoTitle, c.size)
                     Toast.makeText(this@ShareActivity, "Đang tải ${c.label}…", Toast.LENGTH_SHORT).show()
                     finish()
                 }
             }
             row.addView(label(c.label + hint, 16f, if (hint.isNotEmpty()) gold else ink),
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            row.addView(label(size, 15f, dim))
+            row.addView(label(size, 15f, dim).apply { tag = "size$i" })
             box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
     }
 
-    /** Mỗi độ phân giải một dòng; dung lượng = hình (ưu tiên H.264) + tiếng tốt nhất. */
-    private fun choicesFor(info: VideoInfo): List<Choice> {
-        val formats = info.formats ?: return emptyList()
-        val dur = info.duration.coerceAtLeast(0)
-        fun sizeOf(f: VideoFormat): Long = when {
-            f.fileSize > 0 -> f.fileSize
-            f.fileSizeApproximate > 0 -> f.fileSizeApproximate
-            f.tbr > 0 && dur > 0 -> f.tbr.toLong() * 1000 / 8 * dur
-            else -> -1
-        }
-        fun hasV(f: VideoFormat) = f.vcodec != null && f.vcodec != "none"
-        fun hasA(f: VideoFormat) = f.acodec != null && f.acodec != "none"
-        val audios = formats.filter { !hasV(it) && hasA(it) }
-        // yt-dlp xếp danh sách định dạng từ kém nhất đến tốt nhất theo đúng thứ tự nó dùng để chọn,
-        // nên "bản tốt nhất khớp điều kiện" = phần tử CUỐI khớp điều kiện. Làm y như vậy để
-        // dung lượng ước tính đúng là của file sẽ tải (trước đây lấy bitrate cao nhất, dính các
-        // bản HLS/Premium mà yt-dlp không chọn, nên ước tính gấp 3-5 lần).
-        val audio = audios.lastOrNull { it.ext == "m4a" } ?: audios.lastOrNull()
-        val audioSize = audio?.let { sizeOf(it) } ?: -1
-        val videos = formats.filter { hasV(it) && it.height > 0 }
-        val heights = videos.map { it.height }.filter { it in 360..2160 }.distinct().sortedDescending()
-        val out = mutableListOf<Choice>()
-        for (h in heights) {
-            // Giống bộ chọn DownloadService.videoFormat(h): đúng độ phân giải h, ưu tiên H.264, rồi ghép tiếng m4a.
-            val atH = videos.filter { it.height == h }
-            val pick = atH.lastOrNull { it.vcodec!!.startsWith("avc1") } ?: atH.last()
-            val vs = sizeOf(pick)
-            val total = if (vs < 0) -1 else if (audioSize < 0) vs else vs + audioSize
-            out += Choice("${h}p", total, DownloadService.videoFormat(h), false)
-        }
-        if (audio != null) out += Choice("Chỉ âm thanh", audioSize, DownloadService.AUDIO_FORMAT, true)
-        if (out.isEmpty()) out += Choice("Bản tốt nhất", formats.lastOrNull()?.let { sizeOf(it) } ?: -1, "b", false)
+    /** Mỗi độ phân giải một dòng; số hiện ngay = ước tính nhanh (Sizes.quick), vài giây sau thay bằng số theo đúng bản yt-dlp chọn. */
+    private fun choicesFor(info: JSONObject): List<Choice> {
+        val all = Sizes.formats(info)
+        val dur = Sizes.duration(info)
+        val out = Sizes.heights(all).map { h -> Choice("${h}p", Sizes.quick(all, h, dur), DownloadService.videoFormat(h), false) }.toMutableList()
+        Sizes.audioPick(all)?.let { out += Choice("Chỉ âm thanh", Sizes.stream(it, all, dur), DownloadService.AUDIO_FORMAT, true) }
+        if (out.isEmpty() && all.isNotEmpty()) out += Choice("Bản tốt nhất", Sizes.stream(all.last(), all, dur), "b", false)
         return out
     }
-
-    private fun human(b: Long): String =
-        if (b >= 1_000_000_000) String.format("%.1f GB", b / 1e9) else "${(b / 1e6).toInt().coerceAtLeast(1)} MB"
 
     private fun label(s: String, size: Float, color: Int) = TextView(this).apply {
         text = s; textSize = size; setTextColor(color)

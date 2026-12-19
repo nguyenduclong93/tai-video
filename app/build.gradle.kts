@@ -6,8 +6,8 @@ android {
     applicationId = "vn.logan.taivideo"
     minSdk = 29
     targetSdk = 35
-    versionCode = 7
-    versionName = "1.6"
+    versionCode = 8
+    versionName = "1.7"
     buildConfigField("String", "UPDATE_BASE", "\"" + (System.getenv("TV_UPDATE_BASE") ?: "https://raw.githubusercontent.com/nguyenduclong93/tai-video/main/apk/") + "\"")
     manifestPlaceholders["cleartext"] = if (System.getenv("TV_UPDATE_BASE") != null) "true" else "false"
     System.getenv("TV_VCODE")?.let { versionCode = it.toInt() }
@@ -30,4 +30,6 @@ dependencies {
   implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
   implementation("androidx.core:core-ktx:1.13.1")
   implementation("androidx.work:work-runtime-ktx:2.9.1")
+  testImplementation("junit:junit:4.13.2")
+  testImplementation("org.json:json:20240303")
 }
