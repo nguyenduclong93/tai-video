@@ -53,6 +53,7 @@ class ShareActivity : Activity() {
             minimumWidth = dp(300)
         }
         box.addView(label("Chọn chất lượng", 20f, ink).apply { typeface = Typeface.SERIF })
+        box.addView(destPicker())
         val status = label("Đang đọc thông tin video…", 14f, dim).apply { setPadding(0, dp(12), 0, dp(12)) }
         box.addView(status)
         box.addView(ProgressBar(this).apply { tag = "spin" })
@@ -115,6 +116,45 @@ class ShareActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    /**
+     * Nơi lưu sau khi tải (nhớ lựa chọn lần trước): như ô "Lưu vào" của trình tải Chrome/Samsung, nhưng thêm
+     * "Tự động" vì file trên 30 MB không gửi thẳng cho Claude được. File luôn lưu ở máy; Drive là thêm một bản.
+     */
+    private fun destPicker(): LinearLayout {
+        val opts = listOf(Drive.PHONE to "Lưu máy", Drive.AUTO to "Tự động", Drive.DRIVE to "Lên Drive")
+        val hint = label("", 12f, dim).apply { setPadding(0, dp(6), 0, 0) }
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, 0) }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chips = mutableListOf<TextView>()
+        fun paint(sel: String) {
+            opts.forEachIndexed { i, (k, _) ->
+                val on = k == sel
+                chips[i].setTextColor(if (on) Color.parseColor("#1E1B18") else ink)
+                chips[i].background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    if (on) setColor(gold) else { setColor(Color.TRANSPARENT); setStroke(dp(1), dim) }
+                }
+            }
+            hint.text = when (sel) {
+                Drive.PHONE -> "Lưu vào Download/${DownloadService.FOLDER}"
+                Drive.DRIVE -> "Lưu máy, xong bấm thông báo → Drive → Lưu"
+                else -> "Trên 30 MB thì đưa lên Drive, nhỏ hơn chỉ lưu máy"
+            }
+        }
+        opts.forEach { (k, name) ->
+            val c = label(name, 14f, ink).apply {
+                gravity = Gravity.CENTER; setPadding(dp(10), dp(7), dp(10), dp(7))
+                setOnClickListener { Drive.setMode(this@ShareActivity, k); paint(k) }
+            }
+            chips += c
+            row.addView(c, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        }
+        paint(Drive.mode(this))
+        wrap.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        wrap.addView(hint)
+        return wrap
     }
 
     private fun showChoices(url: String, choices: List<Choice>) {

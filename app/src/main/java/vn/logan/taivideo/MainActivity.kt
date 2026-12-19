@@ -20,7 +20,10 @@ import android.widget.Toast
 
 /** Màn hình duy nhất: dán link để tải, cập nhật trình tải, xem các lượt tải gần đây. */
 class MainActivity : Activity() {
-    companion object { const val EXTRA_INSTALL = "install"; const val EXTRA_JOB = "job" }
+    companion object {
+        const val EXTRA_INSTALL = "install"; const val EXTRA_JOB = "job"
+        @Volatile var visible = false
+    }
     private val ink = Color.parseColor("#F2EBDD")
     private val dim = Color.parseColor("#9C9384")
     private val gold = Color.parseColor("#C9A86A")
@@ -141,6 +144,8 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    override fun onStart() { super.onStart(); visible = true }
+    override fun onStop() { super.onStop(); visible = false }
     override fun onPause() { super.onPause(); handler.removeCallbacks(ticker) }
 
     private fun enableNotifications() {
@@ -188,7 +193,7 @@ class MainActivity : Activity() {
                 Jobs.RUNNING -> j.detail
                 Jobs.FAILED -> j.reason.ifBlank { "Không rõ lỗi" } + "  · bấm để xem, thử lại"
                 Jobs.CANCELED -> "Đã huỷ · bấm để tải lại"
-                else -> sizeLine(j)
+                else -> if (j.drive) "Chờ lên Drive · bấm thông báo hoặc bấm vào đây" else sizeLine(j)
             }
             if (sub.isNotBlank()) row.addView(text(sub, 13f, color).apply { setPadding(dp(16), dp(2), 0, 0) })
             if (j.status == Jobs.RUNNING) row.addView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -217,6 +222,12 @@ class MainActivity : Activity() {
             Jobs.DONE -> b.setMessage("${j.file}\nĐã lưu ở Download/${DownloadService.FOLDER}" + sizeLine(j).let { if (it.isBlank()) "" else "\n$it" } + "\n\n${j.url}")
                 .setPositiveButton("Tải lại") { _, _ -> DownloadService.retry(this, j.id) }
                 .setNegativeButton("Đóng", null)
+                .apply {
+                    if (j.uris.isNotEmpty()) setNeutralButton("Lên Drive") { _, _ ->
+                        try { startActivity(Drive.intent(this@MainActivity, j.uris.map { android.net.Uri.parse(it) }, j.mimes)) }
+                        catch (e: Exception) { toast("Không mở được Drive (file đã bị xoá?)") }
+                    }
+                }
             else -> {
                 val scroll = ScrollView(this)
                 scroll.addView(text("Lý do: ${j.reason.ifBlank { if (j.status == Jobs.CANCELED) "Đã huỷ" else "Không rõ" }}\n\n${j.url}\n\nNhật ký:\n${j.log.takeLast(4000)}", 12f, ink)

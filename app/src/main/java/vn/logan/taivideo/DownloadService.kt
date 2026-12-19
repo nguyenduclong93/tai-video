@@ -35,11 +35,13 @@ class DownloadService : Service() {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_EST = "est"
         private const val EXTRA_JOB = "job"
+        private const val EXTRA_DEST = "dest"
         const val ACTION_CANCEL = "vn.logan.taivideo.CANCEL"
         const val ACTION_RETRY = "vn.logan.taivideo.RETRY"
         private const val CH_PROGRESS = "progress"
         private const val CH_DONE = "done"
         private const val CH_ERROR = "error"
+        private const val CH_DRIVE = "drive"
         private const val FG_ID = 1
         const val FOLDER = "DaKhuc"
         /** Các lượt đang chạy hoặc chờ trong phiên này (để biết lượt "đang tải" nào là sót lại sau khi app bị tắt). */
@@ -50,10 +52,11 @@ class DownloadService : Service() {
             "bv*[height<=$h][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=$h]+ba/b[height<=$h]/b"
         const val AUDIO_FORMAT = "ba[ext=m4a]/ba"
 
-        fun start(ctx: Context, url: String, format: String = videoFormat(1080), audioOnly: Boolean = false, title: String = "", est: Long = -1) {
+        fun start(ctx: Context, url: String, format: String = videoFormat(1080), audioOnly: Boolean = false, title: String = "", est: Long = -1,
+                  dest: String = Drive.mode(ctx)) {
             val i = Intent(ctx, DownloadService::class.java)
                 .putExtra(EXTRA_URL, url).putExtra(EXTRA_FORMAT, format).putExtra(EXTRA_AUDIO, audioOnly)
-                .putExtra(EXTRA_TITLE, title).putExtra(EXTRA_EST, est)
+                .putExtra(EXTRA_TITLE, title).putExtra(EXTRA_EST, est).putExtra(EXTRA_DEST, dest)
             ctx.startForegroundService(i)
         }
 
@@ -79,6 +82,8 @@ class DownloadService : Service() {
         nm.createNotificationChannel(NotificationChannel(CH_PROGRESS, "Đang tải", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_DONE, "Tải xong", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(CH_ERROR, "Tải lỗi", NotificationManager.IMPORTANCE_HIGH))
+        // Kênh riêng, ưu tiên cao (hiện nổi trên màn hình) để bấm một chạm là lên Drive ngay khi tải xong.
+        nm.createNotificationChannel(NotificationChannel(CH_DRIVE, "Tải xong, chờ lên Drive", NotificationManager.IMPORTANCE_HIGH))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -93,12 +98,12 @@ class DownloadService : Service() {
             ACTION_RETRY -> {
                 val old = Jobs.get(this, intent.getIntExtra(EXTRA_JOB, 0))
                 if (old != null) nm.cancel(old.id)
-                old?.let { Jobs.Job(newId(), System.currentTimeMillis(), it.url, it.title, it.format, it.audioOnly, est = it.est) }
+                old?.let { Jobs.Job(newId(), System.currentTimeMillis(), it.url, it.title, it.format, it.audioOnly, est = it.est, dest = it.dest) }
             }
             else -> intent?.getStringExtra(EXTRA_URL)?.let {
                 Jobs.Job(newId(), System.currentTimeMillis(), it, intent.getStringExtra(EXTRA_TITLE) ?: "",
                     intent.getStringExtra(EXTRA_FORMAT) ?: videoFormat(1080), intent.getBooleanExtra(EXTRA_AUDIO, false),
-                    est = intent.getLongExtra(EXTRA_EST, -1))
+                    est = intent.getLongExtra(EXTRA_EST, -1), dest = intent.getStringExtra(EXTRA_DEST) ?: Drive.mode(this))
             }
         }
         if (job == null) {
@@ -160,12 +165,19 @@ class DownloadService : Service() {
             val real = files.sumOf { it.length() }
             job.size = real
             logLine("Dung lượng: thật ${Sizes.human(real)} ($real B) · ước tính ${if (job.est > 0) "${Sizes.human(job.est)} (${job.est} B)" else "không có"}")
+            val total = real
             val saved = files.map { saveToDownloads(it) to it }
             files.firstOrNull()?.parentFile?.deleteRecursively()
             val label = if (files.size == 1) files[0].name else "${files.size} tệp · ${files[0].name}"
+            val uris = saved.map { it.first }; val mimes = saved.map { mimeOf(it.second) }
             job.status = Jobs.DONE; job.pct = 100; job.file = label; job.detail = "Đã lưu ở Download/$FOLDER"
+            job.uris = uris.map { it.toString() }; job.mimes = mimes
+            job.drive = Drive.wants(job.dest, total)
+            logLine("Xong: ${total / 1_000_000} MB · nơi lưu: ${job.dest}${if (job.drive) " → Drive" else ""}")
             Jobs.put(this, job)
-            notifyDone(job, label, saved.map { it.first }, saved.map { mimeOf(it.second) })
+            notifyDone(job, label, uris, mimes, total)
+            // Đang mở app Tải Video (có cửa sổ hiện trên màn hình) thì Android cho mở Drive luôn, khỏi bấm thông báo.
+            if (job.drive && MainActivity.visible) try { startActivity(Drive.intent(this, uris, mimes)); nm.cancel(job.id) } catch (_: Exception) { }
         } catch (e: YoutubeDL.CanceledException) {
             finishCanceled(job)
         } catch (e: Exception) {
@@ -324,7 +336,7 @@ class DownloadService : Service() {
         }
     }
 
-    private fun notifyDone(job: Jobs.Job, name: String, uris: List<Uri>, mimes: List<String>) {
+    private fun notifyDone(job: Jobs.Job, name: String, uris: List<Uri>, mimes: List<String>, total: Long) {
         val mime = mimes.distinct().singleOrNull() ?: "*/*"
         val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).apply {
             type = mime; putExtra(Intent.EXTRA_STREAM, uris[0])
@@ -339,14 +351,33 @@ class DownloadService : Service() {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         val viewPi = PendingIntent.getActivity(this, job.id + 1, view,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = Notification.Builder(this, CH_DONE)
+        val mb = "${(total / 1_000_000).coerceAtLeast(1)} MB"
+        val n = if (job.drive) {
+            // Android không cho app đang chạy nền tự bật màn hình khác, nên cần một chạm: bấm thông báo
+            // là mở thẳng màn "Tải lên Drive" của app Drive, bấm Lưu là xong (Drive tự tải lên nền).
+            val drivePi = PendingIntent.getActivity(this, job.id + 2, Drive.intent(this, uris, mimes),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            Notification.Builder(this, CH_DRIVE)
+                .setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle("Tải xong · bấm để lên Drive")
+                .setContentText("$mb · $name")
+                .setStyle(Notification.BigTextStyle().bigText("$mb · $name\nĐã lưu ở Download/$FOLDER. Bấm để mở Drive, chọn Lưu."))
+                .setContentIntent(drivePi)
+                .addAction(Notification.Action.Builder(null, "Lên Drive", drivePi).build())
+                .addAction(Notification.Action.Builder(null, "Mở", viewPi).build())
+                .addAction(Notification.Action.Builder(null, "Gửi", sendPi).build())
+                .setAutoCancel(true)
+                .build()
+        } else Notification.Builder(this, CH_DONE)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("Tải xong")
-            .setContentText(name)
-            .setStyle(Notification.BigTextStyle().bigText("$name\nĐã lưu ở Download/$FOLDER"))
+            .setContentText("$mb · $name")
+            .setStyle(Notification.BigTextStyle().bigText("$mb · $name\nĐã lưu ở Download/$FOLDER"))
             .setContentIntent(viewPi)
             .addAction(Notification.Action.Builder(null, "Mở", viewPi).build())
             .addAction(Notification.Action.Builder(null, "Gửi", sendPi).build())
+            .addAction(Notification.Action.Builder(null, "Lên Drive", PendingIntent.getActivity(this, job.id + 2,
+                Drive.intent(this, uris, mimes), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
             .setAutoCancel(true)
             .build()
         nm.notify(job.id, n)
