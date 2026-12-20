@@ -166,11 +166,39 @@ class DownloadService : Service() {
             job.size = real
             logLine("Dung lượng: thật ${Sizes.human(real)} ($real B) · ước tính ${if (job.est > 0) "${Sizes.human(job.est)} (${job.est} B)" else "không có"}")
             val total = real
+            val label0 = if (files.size == 1) files[0].name else "${files.size} tệp · ${files[0].name}"
+            var driveErr = ""
+            if (Drive.wants(job.dest, total) && DriveUp.ready(this)) {
+                // Đã nối script Drive: đẩy thẳng vào thư mục Dạ khúc, không chép vào bộ nhớ máy.
+                try {
+                    val results = files.mapIndexed { i, f ->
+                        val of = if (files.size > 1) " · ${i + 1}/${files.size}" else ""
+                        update(job, "Đang lên Drive…$of", -1)
+                        DriveUp.upload(DriveUp.url(this), f, mimeOf(f), job.url, { sent, all ->
+                            if (job.id in canceled) throw YoutubeDL.CanceledException()
+                            val pct = if (all > 0) (sent * 100 / all).toInt() else -1
+                            update(job, "Đang lên Drive $pct%$of · ${Sizes.human(sent)}/${Sizes.human(all)}", pct)
+                        }, ::logLine)
+                    }
+                    files.firstOrNull()?.parentFile?.deleteRecursively()
+                    job.status = Jobs.DONE; job.pct = 100; job.file = label0; job.detail = "Đã lên Drive · thư mục Dạ khúc"
+                    job.link = results.first().link; job.drive = false
+                    logLine("Đã lên Drive: ${results.joinToString { it.link }}")
+                    Jobs.put(this, job)
+                    notifyOnDrive(job, label0, total)
+                    return
+                } catch (e: YoutubeDL.CanceledException) { files.firstOrNull()?.parentFile?.deleteRecursively(); throw e }
+                catch (e: Exception) {
+                    driveErr = e.message ?: e.javaClass.simpleName
+                    logLine("Lên Drive thẳng lỗi, lưu vào máy thay thế: $driveErr")
+                }
+            }
             val saved = files.map { saveToDownloads(it) to it }
             files.firstOrNull()?.parentFile?.deleteRecursively()
             val label = if (files.size == 1) files[0].name else "${files.size} tệp · ${files[0].name}"
             val uris = saved.map { it.first }; val mimes = saved.map { mimeOf(it.second) }
-            job.status = Jobs.DONE; job.pct = 100; job.file = label; job.detail = "Đã lưu ở Download/$FOLDER"
+            job.status = Jobs.DONE; job.pct = 100; job.file = label
+            job.detail = if (driveErr.isNotBlank()) "Lên Drive lỗi ($driveErr), đã lưu ở Download/$FOLDER" else "Đã lưu ở Download/$FOLDER"
             job.uris = uris.map { it.toString() }; job.mimes = mimes
             job.drive = Drive.wants(job.dest, total)
             logLine("Xong: ${total / 1_000_000} MB · nơi lưu: ${job.dest}${if (job.drive) " → Drive" else ""}")
@@ -378,6 +406,27 @@ class DownloadService : Service() {
             .addAction(Notification.Action.Builder(null, "Gửi", sendPi).build())
             .addAction(Notification.Action.Builder(null, "Lên Drive", PendingIntent.getActivity(this, job.id + 2,
                 Drive.intent(this, uris, mimes), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
+            .setAutoCancel(true)
+            .build()
+        nm.notify(job.id, n)
+    }
+
+    private fun notifyOnDrive(job: Jobs.Job, name: String, total: Long) {
+        val mb = "${(total / 1_000_000).coerceAtLeast(1)} MB"
+        val open = Intent(Intent.ACTION_VIEW, Uri.parse(job.link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val openPi = PendingIntent.getActivity(this, job.id + 3, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // "Gửi link": chia sẻ đường link Drive (gửi cho Claude thay cho file nặng).
+        val share = Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, "$name\n${job.link}\nNguồn: ${job.url}"), "Gửi link").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val sharePi = PendingIntent.getActivity(this, job.id + 4, share, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(this, CH_DONE)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle("Đã lên Drive · Dạ khúc")
+            .setContentText("$mb · $name")
+            .setStyle(Notification.BigTextStyle().bigText("$mb · $name\nĐã nằm trong thư mục Dạ khúc trên Drive, không lưu trên máy."))
+            .setContentIntent(openPi)
+            .addAction(Notification.Action.Builder(null, "Mở", openPi).build())
+            .addAction(Notification.Action.Builder(null, "Gửi link", sharePi).build())
             .setAutoCancel(true)
             .build()
         nm.notify(job.id, n)

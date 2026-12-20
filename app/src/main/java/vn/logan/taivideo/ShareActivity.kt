@@ -139,8 +139,10 @@ class ShareActivity : Activity() {
             }
             hint.text = when (sel) {
                 Drive.PHONE -> "Lưu vào Download/${DownloadService.FOLDER}"
-                Drive.DRIVE -> "Lưu máy, xong bấm thông báo → Drive → Lưu"
-                else -> "Trên 30 MB thì đưa lên Drive, nhỏ hơn chỉ lưu máy"
+                Drive.DRIVE -> if (DriveUp.ready(this)) "Vào thẳng thư mục Dạ khúc trên Drive, không lưu máy"
+                    else "Lưu máy, xong bấm thông báo → Drive → Lưu"
+                else -> if (DriveUp.ready(this)) "Trên 30 MB vào thẳng Drive/Dạ khúc, nhỏ hơn lưu máy"
+                    else "Trên 30 MB thì đưa lên Drive, nhỏ hơn chỉ lưu máy"
             }
         }
         opts.forEach { (k, name) ->

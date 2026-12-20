@@ -35,6 +35,7 @@ class MainActivity : Activity() {
         override fun run() { renderJobs(); handler.postDelayed(this, 1000) }
     }
     private lateinit var versionText: TextView
+    private lateinit var driveText: TextView
     private lateinit var appUpdate: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,6 +93,15 @@ class MainActivity : Activity() {
         history = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(history)
 
+        // Nối Drive: dán địa chỉ script Google của Logan để video lên thẳng thư mục Dạ khúc (xem DriveUp).
+        col.addView(text("Lên thẳng Drive", 13f, gold).apply { setPadding(0, dp(32), 0, dp(4)) })
+        driveText = text("", 13f, dim)
+        col.addView(driveText)
+        col.addView(Button(this).apply {
+            text = "Nối Drive (dán địa chỉ script)"
+            setOnClickListener { connectDrive() }
+        })
+
         versionText = text("", 12f, dim).apply { setPadding(0, dp(40), 0, dp(4)) }
         col.addView(versionText)
         col.addView(Button(this).apply {
@@ -132,6 +142,7 @@ class MainActivity : Activity() {
         notifBanner.visibility = if (getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
             android.view.View.GONE else android.view.View.VISIBLE
         Jobs.markStale(this, DownloadService.live.toSet())
+        paintDrive()
         lastRender = ""
         handler.post(ticker)
         // Mở từ thông báo lỗi: hiện luôn chi tiết lỗi của lượt đó.
@@ -166,6 +177,36 @@ class MainActivity : Activity() {
             android.view.View.GONE else android.view.View.VISIBLE
     }
 
+    private fun paintDrive() {
+        driveText.text = if (DriveUp.ready(this)) "Đã nối. Video chọn \"Lên Drive\" (hoặc Tự động, trên 30 MB) sẽ vào thẳng thư mục Dạ khúc, không lưu trên máy."
+        else "Chưa nối. Hiện \"Lên Drive\" sẽ lưu máy rồi mở app Drive để anh bấm Lưu."
+    }
+
+    private fun connectDrive() {
+        val input = EditText(this).apply {
+            hint = "https://script.google.com/macros/s/…/exec"; setSingleLine(); setText(DriveUp.url(this@MainActivity))
+            getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()
+                ?.trim()?.takeIf { it.startsWith("https://script.google.com/") }?.let { setText(it) }
+        }
+        val box = LinearLayout(this).apply { setPadding(dp(24), dp(8), dp(24), 0); addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+        android.app.AlertDialog.Builder(this).setTitle("Địa chỉ script Drive").setView(box)
+            .setPositiveButton("Kiểm tra và lưu") { _, _ ->
+                val u = input.text.toString().trim()
+                if (u.isEmpty()) { DriveUp.setUrl(this, ""); paintDrive(); toast("Đã bỏ nối Drive"); return@setPositiveButton }
+                driveText.text = "Đang kiểm tra…"
+                Thread {
+                    val msg = try { "Đã nối, thư mục: " + DriveUp.ping(u) } catch (e: Exception) { null.also { err = e.message } }
+                    runOnUiThread {
+                        if (msg != null) { DriveUp.setUrl(this, u); paintDrive(); toast(msg) }
+                        else driveText.text = "Chưa nối được: $err"
+                    }
+                }.start()
+            }
+            .setNeutralButton("Bỏ nối") { _, _ -> DriveUp.setUrl(this, ""); paintDrive() }
+            .setNegativeButton("Đóng", null).show()
+    }
+    @Volatile private var err: String? = null
+
     private val timeFmt = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault())
 
     /** Danh sách lượt tải: đang tải có % + nút Huỷ; lỗi có lý do, bấm để xem nhật ký và Thử lại. */
@@ -193,7 +234,7 @@ class MainActivity : Activity() {
                 Jobs.RUNNING -> j.detail
                 Jobs.FAILED -> j.reason.ifBlank { "Không rõ lỗi" } + "  · bấm để xem, thử lại"
                 Jobs.CANCELED -> "Đã huỷ · bấm để tải lại"
-                else -> if (j.drive) "Chờ lên Drive · bấm thông báo hoặc bấm vào đây" else sizeLine(j)
+                else -> if (j.link.isNotBlank()) "Đã lên Drive · Dạ khúc" else if (j.drive) "Chờ lên Drive · bấm thông báo hoặc bấm vào đây" else sizeLine(j)
             }
             if (sub.isNotBlank()) row.addView(text(sub, 13f, color).apply { setPadding(dp(16), dp(2), 0, 0) })
             if (j.status == Jobs.RUNNING) row.addView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -219,11 +260,13 @@ class MainActivity : Activity() {
             Jobs.RUNNING -> b.setMessage("${j.detail}\n\n${j.url}")
                 .setPositiveButton("Huỷ lượt tải") { _, _ -> DownloadService.cancel(this, j.id) }
                 .setNegativeButton("Đóng", null)
-            Jobs.DONE -> b.setMessage("${j.file}\nĐã lưu ở Download/${DownloadService.FOLDER}" + sizeLine(j).let { if (it.isBlank()) "" else "\n$it" } + "\n\n${j.url}")
+            Jobs.DONE -> b.setMessage("${j.file}\n${j.detail.ifBlank { "Đã lưu ở Download/${DownloadService.FOLDER}" }}" + sizeLine(j).let { if (it.isBlank()) "" else "\n$it" } + "\n\n${j.url}")
                 .setPositiveButton("Tải lại") { _, _ -> DownloadService.retry(this, j.id) }
                 .setNegativeButton("Đóng", null)
                 .apply {
-                    if (j.uris.isNotEmpty()) setNeutralButton("Lên Drive") { _, _ ->
+                    if (j.link.isNotBlank()) setNeutralButton("Mở trên Drive") { _, _ ->
+                        startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(j.link)))
+                    } else if (j.uris.isNotEmpty()) setNeutralButton("Lên Drive") { _, _ ->
                         try { startActivity(Drive.intent(this@MainActivity, j.uris.map { android.net.Uri.parse(it) }, j.mimes)) }
                         catch (e: Exception) { toast("Không mở được Drive (file đã bị xoá?)") }
                     }

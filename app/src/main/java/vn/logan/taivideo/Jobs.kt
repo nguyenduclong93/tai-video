@@ -20,19 +20,19 @@ object Jobs {
         var reason: String = "", var log: String = "", var file: String = "",
         val est: Long = -1, var size: Long = -1,
         val dest: String = Drive.PHONE, var uris: List<String> = emptyList(), var mimes: List<String> = emptyList(),
-        var drive: Boolean = false,
+        var drive: Boolean = false, var link: String = "",
     ) {
         fun toJson() = JSONObject().put("id", id).put("time", time).put("url", url).put("title", title)
             .put("format", format).put("audio", audioOnly).put("status", status).put("pct", pct)
             .put("detail", detail).put("reason", reason).put("log", log).put("file", file)
             .put("est", est).put("size", size)
-            .put("dest", dest).put("uris", JSONArray(uris)).put("mimes", JSONArray(mimes)).put("drive", drive)
+            .put("dest", dest).put("uris", JSONArray(uris)).put("mimes", JSONArray(mimes)).put("drive", drive).put("link", link)
         companion object {
             fun of(j: JSONObject) = Job(j.getInt("id"), j.getLong("time"), j.getString("url"), j.optString("title"),
                 j.optString("format"), j.optBoolean("audio"), j.optString("status", FAILED), j.optInt("pct", -1),
                 j.optString("detail"), j.optString("reason"), j.optString("log"), j.optString("file"),
                 j.optLong("est", -1), j.optLong("size", -1),
-                j.optString("dest", Drive.PHONE), strs(j.optJSONArray("uris")), strs(j.optJSONArray("mimes")), j.optBoolean("drive"))
+                j.optString("dest", Drive.PHONE), strs(j.optJSONArray("uris")), strs(j.optJSONArray("mimes")), j.optBoolean("drive"), j.optString("link"))
             private fun strs(a: JSONArray?) = if (a == null) emptyList() else (0 until a.length()).map { a.getString(it) }
         }
     }
