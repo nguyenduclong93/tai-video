@@ -28,6 +28,9 @@ class MainActivity : Activity() {
     private val dim = Color.parseColor("#9C9384")
     private val gold = Color.parseColor("#C9A86A")
     private lateinit var history: LinearLayout
+    private lateinit var historyHead: TextView
+    /** Danh sách gần đây mặc định thu gọn (Logan 12-24): chỉ lượt đang tải hiện ra, bấm tiêu đề mới mở hết. */
+    private var showAll = false
     private lateinit var notifBanner: TextView
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var lastRender = ""
@@ -89,7 +92,11 @@ class MainActivity : Activity() {
         })
         col.addView(row)
 
-        col.addView(text("Gần đây", 13f, gold).apply { setPadding(0, dp(32), 0, dp(8)) })
+        historyHead = text("Gần đây", 13f, gold).apply {
+            setPadding(0, dp(32), 0, dp(8)); isClickable = true
+            setOnClickListener { showAll = !showAll; lastRender = ""; renderJobs() }
+        }
+        col.addView(historyHead, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         history = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(history)
 
@@ -213,12 +220,20 @@ class MainActivity : Activity() {
     private fun renderJobs() {
         val jobs = Jobs.all(this)
         val legacy = History.all(this)
-        val key = jobs.joinToString { "${it.id}${it.status}${it.pct}${it.detail}${it.title}" } + legacy.size
+        val key = jobs.joinToString { "${it.id}${it.status}${it.pct}${it.detail}${it.title}" } + legacy.size + showAll
         if (key == lastRender) return
         lastRender = key
         history.removeAllViews()
-        if (jobs.isEmpty() && legacy.isEmpty()) { history.addView(text("Chưa có lượt tải nào.", 14f, dim)); return }
-        for (j in jobs) {
+        val total = jobs.size + legacy.size
+        historyHead.text = when {
+            total == 0 -> "Gần đây"
+            showAll -> "Gần đây · $total lượt   ▾ Thu gọn"
+            else -> "Gần đây · $total lượt   ▸ Xem"
+        }
+        if (total == 0) { history.addView(text("Chưa có lượt tải nào.", 14f, dim)); return }
+        // Thu gọn: vẫn hiện lượt đang tải để thấy tiến độ, còn lại ẩn.
+        val shown = if (showAll) jobs else jobs.filter { it.status == Jobs.RUNNING }
+        for (j in shown) {
             val name = j.file.ifBlank { j.title.ifBlank { j.url } }
             val (mark, color) = when (j.status) {
                 Jobs.RUNNING -> "↓" to gold; Jobs.DONE -> "✓" to ink; Jobs.CANCELED -> "–" to dim
@@ -244,7 +259,7 @@ class MainActivity : Activity() {
             history.addView(row)
         }
         // Lượt tải của bản cũ (chỉ là dòng chữ), giữ lại để không mất lịch sử.
-        if (legacy.isNotEmpty()) history.addView(text(legacy.joinToString("\n"), 14f, dim).apply {
+        if (showAll && legacy.isNotEmpty()) history.addView(text(legacy.joinToString("\n"), 14f, dim).apply {
             setLineSpacing(0f, 1.3f); setPadding(0, dp(8), 0, 0)
         })
     }
