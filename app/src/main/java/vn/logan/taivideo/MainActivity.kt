@@ -29,8 +29,8 @@ class MainActivity : Activity() {
     private val gold = Color.parseColor("#C9A86A")
     private lateinit var history: LinearLayout
     private lateinit var historyHead: TextView
-    /** Danh sách gần đây mặc định thu gọn (Logan 12-24): chỉ lượt đang tải hiện ra, bấm tiêu đề mới mở hết. */
-    private var showAll = false
+    /** Menu "Lượt tải gần đây" đang mở (Logan 12-24: danh sách ra menu riêng, mỗi dòng tên + link gốc). */
+    private var recentList: LinearLayout? = null
     private lateinit var notifBanner: TextView
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var lastRender = ""
@@ -92,13 +92,15 @@ class MainActivity : Activity() {
         })
         col.addView(row)
 
-        historyHead = text("Gần đây", 13f, gold).apply {
-            setPadding(0, dp(32), 0, dp(8)); isClickable = true
-            setOnClickListener { showAll = !showAll; lastRender = ""; renderJobs() }
+        // Màn chính chỉ còn một dòng mở menu; lượt đang tải vẫn hiện ngay dưới để thấy tiến độ.
+        historyHead = text("Lượt tải gần đây", 15f, ink).apply {
+            setPadding(dp(14), dp(14), dp(14), dp(14)); isClickable = true
+            setBackgroundColor(Color.parseColor("#2A2622"))
+            setOnClickListener { openRecent() }
         }
-        col.addView(historyHead, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        col.addView(historyHead, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(32) })
         history = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(history)
+        col.addView(history, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
 
         // Nối Drive: dán địa chỉ script Google của Logan để video lên thẳng thư mục Dạ khúc (xem DriveUp).
         col.addView(text("Lên thẳng Drive", 13f, gold).apply { setPadding(0, dp(32), 0, dp(4)) })
@@ -216,52 +218,89 @@ class MainActivity : Activity() {
 
     private val timeFmt = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault())
 
-    /** Danh sách lượt tải: đang tải có % + nút Huỷ; lỗi có lý do, bấm để xem nhật ký và Thử lại. */
+    /** Màn chính: dòng mở menu (có số lượt) + các lượt đang tải. Menu đang mở thì vẽ lại menu luôn. */
     private fun renderJobs() {
         val jobs = Jobs.all(this)
         val legacy = History.all(this)
-        val key = jobs.joinToString { "${it.id}${it.status}${it.pct}${it.detail}${it.title}" } + legacy.size + showAll
+        val key = jobs.joinToString { "${it.id}${it.status}${it.pct}${it.detail}${it.title}" } + legacy.size + (recentList != null)
         if (key == lastRender) return
         lastRender = key
-        history.removeAllViews()
         val total = jobs.size + legacy.size
-        historyHead.text = when {
-            total == 0 -> "Gần đây"
-            showAll -> "Gần đây · $total lượt   ▾ Thu gọn"
-            else -> "Gần đây · $total lượt   ▸ Xem"
+        historyHead.text = if (total == 0) "Lượt tải gần đây" else "Lượt tải gần đây · $total   ›"
+        history.removeAllViews()
+        for (j in jobs.filter { it.status == Jobs.RUNNING }) history.addView(jobRow(j, withLink = false))
+        recentList?.let { fillRecent(it, jobs, legacy) }
+    }
+
+    /** Menu riêng: mỗi lượt một dòng tên, dưới là link gốc bấm được, dưới nữa là trạng thái. */
+    private fun openRecent() {
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), dp(24)) }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(16), dp(24), dp(8))
         }
-        if (total == 0) { history.addView(text("Chưa có lượt tải nào.", 14f, dim)); return }
-        // Thu gọn: vẫn hiện lượt đang tải để thấy tiến độ, còn lại ẩn.
-        val shown = if (showAll) jobs else jobs.filter { it.status == Jobs.RUNNING }
-        for (j in shown) {
-            val name = j.file.ifBlank { j.title.ifBlank { j.url } }
-            val (mark, color) = when (j.status) {
-                Jobs.RUNNING -> "↓" to gold; Jobs.DONE -> "✓" to ink; Jobs.CANCELED -> "–" to dim
-                else -> "✗" to Color.parseColor("#E07A5F")
-            }
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, dp(6))
-                isClickable = true; setBackgroundResource(android.R.drawable.list_selector_background)
-                setOnClickListener { showJob(j) }
-            }
-            row.addView(text("${timeFmt.format(java.util.Date(j.time))}  $mark $name", 14f, ink).apply { setLineSpacing(0f, 1.2f) })
-            val sub = when (j.status) {
-                Jobs.RUNNING -> j.detail
-                Jobs.FAILED -> j.reason.ifBlank { "Không rõ lỗi" } + "  · bấm để xem, thử lại"
-                Jobs.CANCELED -> "Đã huỷ · bấm để tải lại"
-                else -> if (j.link.isNotBlank()) "Đã lên Drive · Dạ khúc" else if (j.drive) "Chờ lên Drive · bấm thông báo hoặc bấm vào đây" else sizeLine(j)
-            }
-            if (sub.isNotBlank()) row.addView(text(sub, 13f, color).apply { setPadding(dp(16), dp(2), 0, 0) })
-            if (j.status == Jobs.RUNNING) row.addView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                isIndeterminate = j.pct !in 0..100; max = 100; progress = j.pct.coerceAtLeast(0)
-                progressTintList = android.content.res.ColorStateList.valueOf(gold)
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { leftMargin = dp(16) })
-            history.addView(row)
-        }
+        val d = android.app.Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
+        head.addView(text("‹", 30f, ink).apply { setPadding(dp(16), 0, dp(16), dp(4)); setOnClickListener { d.dismiss() } })
+        head.addView(text("Lượt tải gần đây", 22f, ink).apply { typeface = Typeface.SERIF })
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#1E1B18")) }
+        page.addView(head)
+        page.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        d.setContentView(page)
+        d.window?.statusBarColor = Color.parseColor("#1E1B18")
+        d.setOnDismissListener { recentList = null; lastRender = "" }
+        recentList = list; lastRender = ""
+        renderJobs()
+        d.show()
+    }
+
+    private fun fillRecent(list: LinearLayout, jobs: List<Jobs.Job>, legacy: List<String>) {
+        list.removeAllViews()
+        if (jobs.isEmpty() && legacy.isEmpty()) { list.addView(text("Chưa có lượt tải nào.", 14f, dim)); return }
+        for (j in jobs) list.addView(jobRow(j, withLink = true))
         // Lượt tải của bản cũ (chỉ là dòng chữ), giữ lại để không mất lịch sử.
-        if (showAll && legacy.isNotEmpty()) history.addView(text(legacy.joinToString("\n"), 14f, dim).apply {
+        if (legacy.isNotEmpty()) list.addView(text(legacy.joinToString("\n"), 14f, dim).apply {
             setLineSpacing(0f, 1.3f); setPadding(0, dp(8), 0, 0)
         })
+    }
+
+    /** Tên dễ đọc: tiêu đề video; không có thì tên file bỏ đuôi "[ID].mp4". */
+    private fun nameOf(j: Jobs.Job) = j.title.ifBlank {
+        j.file.replace(Regex("""\s*\[[^\]]+]\.[A-Za-z0-9]+$"""), "").ifBlank { j.url }
+    }
+
+    private fun jobRow(j: Jobs.Job, withLink: Boolean): LinearLayout {
+        val (mark, color) = when (j.status) {
+            Jobs.RUNNING -> "↓" to gold; Jobs.DONE -> "✓" to ink; Jobs.CANCELED -> "–" to dim
+            else -> "✗" to Color.parseColor("#E07A5F")
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(8))
+            isClickable = true; setBackgroundResource(android.R.drawable.list_selector_background)
+            setOnClickListener { showJob(j) }
+        }
+        row.addView(text("$mark ${nameOf(j)}", 15f, ink).apply { setLineSpacing(0f, 1.2f) })
+        if (withLink && j.url.isNotBlank()) row.addView(text(j.url, 13f, gold).apply {
+            paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(16), dp(2), 0, 0)
+            setOnClickListener {
+                try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(j.url))) }
+                catch (e: Exception) { toast("Không mở được link") }
+            }
+        })
+        val sub = when (j.status) {
+            Jobs.RUNNING -> j.detail
+            Jobs.FAILED -> j.reason.ifBlank { "Không rõ lỗi" } + "  · bấm để xem, thử lại"
+            Jobs.CANCELED -> "Đã huỷ · bấm để tải lại"
+            else -> if (j.link.isNotBlank()) "Đã lên Drive · Dạ khúc" else if (j.drive) "Chờ lên Drive · bấm thông báo hoặc bấm vào đây" else sizeLine(j)
+        }
+        val line = listOf(timeFmt.format(java.util.Date(j.time)), sub).filter { it.isNotBlank() }.joinToString("  ·  ")
+        row.addView(text(line, 12f, if (j.status == Jobs.DONE) dim else color).apply { setPadding(dp(16), dp(2), 0, 0) })
+        if (j.status == Jobs.RUNNING) row.addView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = j.pct !in 0..100; max = 100; progress = j.pct.coerceAtLeast(0)
+            progressTintList = android.content.res.ColorStateList.valueOf(gold)
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { leftMargin = dp(16) })
+        return row
     }
 
     /** "52 MB · ước tính 50 MB": để so số trong bảng chọn với file thật. */
